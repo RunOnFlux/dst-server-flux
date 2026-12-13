@@ -5,6 +5,7 @@ temporary data and install folders through the FLUX_* variables, and the module 
 """
 
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import redirect_stdout
 from io import StringIO
 
@@ -281,6 +283,97 @@ class Mods(Base):
     def test_lua_strings(self):
         mod = load({})
         self.assertEqual(mod.lua_value({"a": [1, "x\n\x01"]}), '{ ["a"] = { 1, "x\\n\\001" } }')
+
+
+def zipped(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, text in files.items():
+            z.writestr(name, text)
+    return buf.getvalue()
+
+
+class Legacy(Base):
+    """Old Workshop items (one zip at a file_url), with a stand-in Steam."""
+
+    def setUp(self):
+        super().setUp()
+        self.mod = load({"FLUX_DATA_DIR": self.data, "FLUX_SERVER_DIR": self.server})
+        self.details = [{"publishedfileid": "458365884", "result": 1, "consumer_app_id": 322330,
+                         "file_url": "https://cdn.example/x", "time_updated": 100}]
+        self.blob = zipped({"modinfo.lua": 'name = "Xeno"', "anim\\xeno.zip": "a"})
+        self.fetched = 0
+        self.mod.workshop_details = lambda ids: self.details
+        self.mod.http_get = self.get
+
+    def get(self, url, limit, timeout=60):
+        self.fetched += 1
+        if self.blob is None:
+            raise OSError("down")
+        return self.blob
+
+    def sync(self):
+        with redirect_stdout(StringIO()):
+            self.mod.sync_legacy_mods(["458365884"])
+
+    def path(self, *parts):
+        return os.path.join(self.server, "mods", "workshop-458365884", *parts)
+
+    def stale(self):
+        with open(os.path.join(self.server, "mods", "dedicated_server_mods_setup.lua"), "w") as f:
+            f.write('ServerModSetup("458365884")\n')
+        return self.mod.stale_mods()
+
+    def test_unpacks_once_with_backslash_names_as_folders(self):
+        self.sync()
+        self.sync()
+        self.assertEqual(self.fetched, 1)
+        self.assertTrue(os.path.isfile(self.path("anim", "xeno.zip")))
+        self.assertEqual(list(self.mod.local_mods()), ["458365884"])
+        self.assertEqual(self.stale(), [])
+
+    def test_an_update_is_stale_then_fetched(self):
+        self.sync()
+        self.details[0]["time_updated"] = 200
+        self.assertEqual(self.stale(), ["458365884"])
+        self.sync()
+        self.assertEqual(self.fetched, 2)
+        self.assertEqual(self.stale(), [])
+
+    def test_a_failed_update_keeps_the_old_copy_and_does_not_restart_again(self):
+        self.sync()
+        self.details[0]["time_updated"] = 200
+        self.blob = None
+        self.sync()
+        self.assertTrue(os.path.isfile(self.path("modinfo.lua")))
+        self.assertEqual(self.stale(), [])
+
+    def test_a_path_that_leaves_the_folder_installs_nothing(self):
+        self.blob = zipped({"modinfo.lua": "x", "..\\..\\evil": "x"})
+        self.sync()
+        self.assertFalse(os.path.exists(self.path()))
+        self.assertFalse(os.path.exists(self.path() + ".part"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "evil")))
+
+    def test_odd_files_where_the_folder_or_marker_goes_do_not_stop_apply(self):
+        with open(self.path(), "w") as f:
+            f.write("x")
+        self.sync()
+        os.remove(self.path())
+        os.makedirs(self.path("flux-legacy.json"))
+        self.sync()
+        self.assertEqual(self.fetched, 0)
+
+    def test_the_owners_folder_is_left_alone(self):
+        os.makedirs(self.path())
+        self.sync()
+        self.assertEqual((self.fetched, os.listdir(self.path())), (0, []))
+
+    def test_our_copy_goes_when_the_item_is_no_longer_legacy(self):
+        self.sync()
+        self.details[0].update(file_url="", time_updated=200)
+        self.sync()
+        self.assertFalse(os.path.exists(self.path()))
 
 
 class Migrate(Base):

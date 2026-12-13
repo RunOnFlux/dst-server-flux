@@ -22,15 +22,18 @@ start. Without them, those Lua files are the owner's own and are only mirrored t
 """
 
 import fcntl
+import io
 import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
 import urllib.parse
 import urllib.request
+import zipfile
 
 SERVER_DIR = os.environ.get("FLUX_SERVER_DIR", "/mnt/dst/server")
 DATA_DIR = os.environ.get("FLUX_DATA_DIR", "/mnt/dst/data")
@@ -620,6 +623,129 @@ def validate_mods(raw):
     return {"mods": mods, "collection": collection}, errors
 
 
+# ------------------------------------------------------------------------------------------------
+# Legacy Workshop items: old uploads that are one zip at a `file_url`. The server's own download of
+# them fails (measured 2026-12-13: "ODPF failed entirely: 16" at every start), but it loads
+# mods/workshop-<id>/ and then does not try to download them, so the image unpacks the zip there.
+# The marker file says the folder is ours; a folder without it is the owner's and is left alone.
+# ------------------------------------------------------------------------------------------------
+
+LEGACY_MARKER = "flux-legacy.json"
+LEGACY_MAX_ZIP = 200 * 1024 * 1024
+LEGACY_MAX_UNPACKED = 500 * 1024 * 1024
+
+
+def legacy_dir(mid):
+    return os.path.join(SERVER_DIR, "mods", f"workshop-{mid}")
+
+
+def legacy_marker(mid):
+    """The marker of a folder the image unpacked, or None."""
+    try:
+        raw = read_json(os.path.join(legacy_dir(mid), LEGACY_MARKER))
+    except OSError:
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def workshop_details(ids):
+    """Steam's public details of these items (no key needed). Raises when Steam does not answer."""
+    fields = {"itemcount": len(ids)}
+    for i, mid in enumerate(ids):
+        fields[f"publishedfileids[{i}]"] = mid
+    data = steam_post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/", fields)
+    return data.get("response", {}).get("publishedfiledetails") or []
+
+
+def http_get(url, limit, timeout=30, total=120):
+    """`timeout` is per read, `total` for the whole download: the server waits on this to start."""
+    req = urllib.request.Request(url, headers={"User-Agent": "flux-dst"})
+    deadline, body = time.monotonic() + total, bytearray()
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        while chunk := resp.read1(65536):
+            body += chunk
+            if len(body) > limit:
+                raise ValueError(f"larger than {limit} bytes")
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"not downloaded in {total} s")
+    return bytes(body)
+
+
+def unpack_mod(blob, dest):
+    """A legacy item's zip into `dest`. Its names may use backslashes; none may leave the folder."""
+    with zipfile.ZipFile(io.BytesIO(blob)) as z:
+        if sum(i.file_size for i in z.infolist()) > LEGACY_MAX_UNPACKED:
+            raise ValueError("unpacks to too much")
+        for info in z.infolist():
+            name = info.filename.replace("\\", "/")
+            if name.endswith("/"):
+                continue
+            rel = os.path.normpath(name)
+            if os.path.isabs(rel) or rel == ".." or rel.startswith("../"):
+                raise ValueError(f"unsafe path {info.filename!r}")
+            out = os.path.join(dest, rel)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(z.read(info))
+    if not os.path.isfile(os.path.join(dest, "modinfo.lua")):
+        raise ValueError("no modinfo.lua in it")
+
+
+def sync_legacy_mods(ids):
+    """Unpacks the legacy items among `ids` that are missing or behind Steam's. A failure keeps
+    what is there: an old copy of a mod is better than none."""
+    if not ids:
+        return
+    try:
+        details = workshop_details(ids)
+    except Exception as e:  # noqa: BLE001
+        warn(f"mods: Steam did not answer about legacy items ({e})")
+        return
+    for d in details:
+        mid = str(d.get("publishedfileid"))
+        if mid not in ids or str(d.get("result")) != "1":
+            continue
+        dest, marker, url = legacy_dir(mid), legacy_marker(mid), str(d.get("file_url") or "")
+        if os.path.exists(dest) and marker is None:
+            continue
+        if not url:
+            # Uploaded again the current way: our copy would shadow the one the server downloads.
+            if marker is not None:
+                shutil.rmtree(dest, ignore_errors=True)
+                log(f"mods: {mid} is no longer a legacy item; its unpacked copy is removed")
+            continue
+        if str(d.get("consumer_app_id")) != WORKSHOP_APP or not url.startswith("https://"):
+            continue
+        updated = int(d.get("time_updated") or 0)
+        if marker is not None and marker.get("time_updated") == updated and os.path.isfile(os.path.join(dest, "modinfo.lua")):
+            continue
+        part, old = dest + ".part", dest + ".old"
+        try:
+            shutil.rmtree(part, ignore_errors=True)
+            unpack_mod(http_get(url, LEGACY_MAX_ZIP), part)
+            write_atomic(os.path.join(part, LEGACY_MARKER), json.dumps({"time_updated": updated}))
+            shutil.rmtree(old, ignore_errors=True)
+            if marker is not None:
+                os.rename(dest, old)
+            try:
+                os.rename(part, dest)
+            except OSError:
+                if marker is not None:
+                    os.rename(old, dest)
+                raise
+            shutil.rmtree(old, ignore_errors=True)
+            log(f"mods: {mid} is a legacy Workshop item; unpacked into mods/workshop-{mid}")
+        except Exception as e:  # noqa: BLE001
+            shutil.rmtree(part, ignore_errors=True)
+            warn(f"mods: legacy item {mid} could not be fetched ({e})")
+            if marker is not None:
+                # So the update watch does not restart over and over for a version we cannot fetch.
+                try:
+                    write_atomic(os.path.join(dest, LEGACY_MARKER), json.dumps({**marker, "tried": updated}))
+                except OSError as err:
+                    warn(f"mods: {mid}: {err}")
+
+
 def modoverrides_text(mods):
     lines = ["-- Written by the Flux image from flux/mods.json (the hub's Mods tab) on every start.",
              "-- Edit the mods there; to manage this file by hand, delete flux/mods.json.", "return {"]
@@ -666,6 +792,7 @@ def apply_mods():
             write_atomic(caves_file, master_text)
         elif master_text is None and os.path.exists(caves_file):
             os.remove(caves_file)
+    sync_legacy_mods(ids)
     setup = ["-- Written by the Flux image on every start: the Workshop items to download.", ""]
     setup += [f'ServerModSetup("{i}")' for i in ids]
     if collection:
@@ -908,8 +1035,39 @@ def clean_option(opt):
             "hover": str(opt.get("hover") or ""), "default": opt.get("default"), "options": options}
 
 
+def mod_info(mid, folder, time_updated):
+    info = lua_read("modinfo", os.path.join(folder, "modinfo.lua"), f"workshop-{mid}")
+    if info is None:
+        return {"error": "modinfo.lua could not be read"}
+    opts = [o for o in (clean_option(x) for x in info.get("configuration_options") or []) if o]
+    return {
+        "name": str(info.get("name") or mid).strip(),
+        "version": str(info.get("version") or ""),
+        "author": str(info.get("author") or ""),
+        "description": str(info.get("description") or "")[:2000],
+        "client_only": bool(info.get("client_only_mod")),
+        "all_clients_require": bool(info.get("all_clients_require_mod")),
+        "server_only": bool(info.get("server_only_mod")),
+        "time_updated": time_updated,
+        "configuration_options": opts,
+    }
+
+
+def local_mods():
+    """{id: folder} of the Workshop mods in the install's mods/ (legacy items)."""
+    base = os.path.join(SERVER_DIR, "mods")
+    out = {}
+    for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+        m = re.fullmatch(r"workshop-([0-9]{1,20})", name)
+        if m and os.path.isfile(os.path.join(base, name, "modinfo.lua")):
+            out[m.group(1)] = os.path.join(base, name)
+    return out
+
+
 def cmd_installed():
     out = {}
+    for mid, folder in local_mods().items():
+        out[mid] = mod_info(mid, folder, (legacy_marker(mid) or {}).get("time_updated"))
     for shard in SHARDS:
         base = os.path.join(SERVER_DIR, "ugc_mods", CLUSTER, shard, "content", WORKSHOP_APP)
         if not os.path.isdir(base):
@@ -918,22 +1076,7 @@ def cmd_installed():
         for mid in sorted(os.listdir(base)):
             if mid in out or not WORKSHOP_ID.fullmatch(mid):
                 continue
-            info = lua_read("modinfo", os.path.join(base, mid, "modinfo.lua"), f"workshop-{mid}")
-            if info is None:
-                out[mid] = {"error": "modinfo.lua could not be read"}
-                continue
-            opts = [o for o in (clean_option(x) for x in info.get("configuration_options") or []) if o]
-            out[mid] = {
-                "name": str(info.get("name") or mid).strip(),
-                "version": str(info.get("version") or ""),
-                "author": str(info.get("author") or ""),
-                "description": str(info.get("description") or "")[:2000],
-                "client_only": bool(info.get("client_only_mod")),
-                "all_clients_require": bool(info.get("all_clients_require_mod")),
-                "server_only": bool(info.get("server_only_mod")),
-                "time_updated": updated.get(mid),
-                "configuration_options": opts,
-            }
+            out[mid] = mod_info(mid, os.path.join(base, mid), updated.get(mid))
     write_atomic(INSTALLED_JSON, json.dumps({"mods": out, "read_at": int(time.time())}))
     log(f"installed mods: {len(out)}")
     return 0
@@ -945,17 +1088,20 @@ def stale_mods():
     for shard in SHARDS:
         for mid, t in workshop_acf(shard).items():
             installed[mid] = min(t, installed.get(mid, t))
+    # The legacy items in use (a removed one keeps its folder, and must not restart anything).
+    setup = read_text(os.path.join(SERVER_DIR, "mods", "dedicated_server_mods_setup.lua")) or ""
+    for mid in re.findall(r'ServerModSetup\("([0-9]{1,20})"\)', setup):
+        marker = legacy_marker(mid)
+        if marker is not None:
+            installed[mid] = max(int(marker.get("time_updated") or 0), int(marker.get("tried") or 0))
     if not installed:
         return []
-    fields = {"itemcount": len(installed)}
-    for i, mid in enumerate(installed):
-        fields[f"publishedfileids[{i}]"] = mid
     try:
-        data = steam_post("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/", fields)
+        details = workshop_details(list(installed))
     except Exception:  # noqa: BLE001
         return []
     stale = []
-    for d in data.get("response", {}).get("publishedfiledetails") or []:
+    for d in details:
         mid = str(d.get("publishedfileid"))
         if mid in installed and int(d.get("time_updated") or 0) > installed[mid]:
             stale.append(mid)
