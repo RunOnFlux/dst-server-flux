@@ -118,6 +118,16 @@ rm -rf "${lt}"
 
 printf 'lib: %s passed, %s failed\n' "${pass}" "${fail}"
 
+# --- a log is appended whole, or not at all -------------------------------------------------------
+mt="$(mktemp -d)"
+echo old >"${mt}/src" && echo new >"${mt}/dst"
+FLUX_MOVE_SPARE_KB=999999999999 flux_append_log "${mt}/src" "${mt}/dst"
+check "without room nothing is appended" "old new" "$(cat "${mt}/src") $(cat "${mt}/dst")"
+flux_append_log "${mt}/src" "${mt}/dst"
+check "with room it is appended once" "new old" "$(tr '\n' ' ' <"${mt}/dst" | sed 's/ $//')"
+check "and nothing else is left" "dst" "$(ls "${mt}")"
+rm -rf "${mt}"
+
 # --- fluxdst.py --------------------------------------------------------------------------------
 python3 -m unittest -q tests/test_fluxdst.py 2>&1 | tail -n 5
 py=${PIPESTATUS[0]}

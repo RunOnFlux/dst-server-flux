@@ -68,8 +68,7 @@ flux_log_off_sync() {
   local link="$1" target="$2"
   mkdir -p "$(dirname "${link}")" "$(dirname "${target}")" || return 1
   if [ -f "${link}" ] && [ ! -L "${link}" ]; then
-    cat "${link}" >>"${target}" || return 1
-    rm -f "${link}" || return 1
+    flux_append_log "${link}" "${target}" || return 1
   fi
   [ "$(readlink "${link}")" = "${target}" ] || ln -sfn "${target}" "${link}"
 }
@@ -294,4 +293,21 @@ flux_console() {
   cmd="$(flux_console_line "$2")"
   # shellcheck disable=SC2016  # expanded by the inner bash, from its own arguments
   timeout 2 bash -c 'printf "%s\n" "$1" >"$2"' _ "${cmd}" "${fifo}"
+}
+
+# Appends the log $1 to $2 and removes it, all or nothing: the joined file is built under a
+# temporary name, and only with room for it (and FLUX_MOVE_SPARE_KB to spare).
+flux_append_log() {
+  local src="$1" dst="$2" part="$2.part" need avail
+  mkdir -p "$(dirname "${dst}")" || return 1
+  [ -e "${dst}" ] || : >"${dst}" || return 1
+  need=$((($(stat -c %s "${src}") + $(stat -c %s "${dst}") + 1023) / 1024))
+  avail="$(df -Pk "$(dirname "${dst}")" | awk 'NR == 2 {print $4}')"
+  [ "${avail:-0}" -gt $((need + ${FLUX_MOVE_SPARE_KB:-65536})) ] || return 1
+  if cat "${dst}" "${src}" >"${part}" && mv -f "${part}" "${dst}"; then
+    rm -f "${src}"
+  else
+    rm -f "${part}"
+    return 1
+  fi
 }
