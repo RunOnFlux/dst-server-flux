@@ -382,10 +382,24 @@ update_watch() {
   done
 }
 
+# The shard's two log files, linked off the synced volume. server_log.txt starts empty on every
+# launch; the chat log is kept (the game files it under backup/ itself).
+shard_logs_off_sync() {
+  local sh="$1" log dir name
+  log="$(flux_shard_log "${sh}")"
+  dir="${FLUX_GAME_LOG_DIR}/${sh}"
+  rm -f "${log}" "${dir}/server_log.txt"
+  for name in server_log.txt server_chat_log.txt; do
+    flux_log_off_sync "${log%/*}/${name}" "${dir}/${name}" \
+      || flux_log "WARN ${sh}/${name} could not be moved off the synced volume"
+  done
+}
+
 start_shard() {
   local sh="$1" fifo
   fifo="$(flux_console_fifo "${sh}")"
-  rm -f "${fifo}" "$(flux_shard_log "${sh}")"
+  rm -f "${fifo}"
+  shard_logs_off_sync "${sh}"
   mkfifo -m 600 "${fifo}"
   (
     cd "${s}/bin64" || exit 1

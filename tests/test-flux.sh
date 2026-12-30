@@ -77,6 +77,22 @@ FLUX_DATA_DIR=/d FLUX_CLUSTER=Cluster_1
 check "the shard log" "/d/Cluster_1/Caves/server_log.txt" "$(flux_shard_log Caves)"
 check "the shard console" "/tmp/flux-console-caves" "$(flux_console_fifo Caves)"
 
+# --- the game's log files: links out of the synced volume ----------------------------------------
+gl="$(mktemp -d)"
+mkdir -p "${gl}/Master" && echo old >"${gl}/Master/server_chat_log.txt"
+flux_log_off_sync "${gl}/Master/server_chat_log.txt" "${gl}/local/chat.txt"
+check "the game's log is a link to the local file" "${gl}/local/chat.txt" "$(readlink "${gl}/Master/server_chat_log.txt")"
+check "the older log was moved there" "old" "$(cat "${gl}/local/chat.txt")"
+flux_log_off_sync "${gl}/Master/server_chat_log.txt" "${gl}/local/chat.txt"
+check "a second run changes nothing" "old" "$(cat "${gl}/local/chat.txt")"
+flux_log_off_sync "${gl}/Caves/server_log.txt" "${gl}/local/Caves/server_log.txt"
+echo new >>"${gl}/Caves/server_log.txt"
+check "a shard with no folder yet gets the link, and writing goes through" "new" "$(cat "${gl}/local/Caves/server_log.txt")"
+echo keep >"${gl}/Master/a" && : >"${gl}/file"
+flux_log_off_sync "${gl}/Master/a" "${gl}/file/a"
+check "a target that cannot be made leaves the log where it was" "keep" "$(cat "${gl}/Master/a")"
+rm -rf "${gl}"
+
 # --- flux.log: local, rotated, migrated; the start-up banner -------------------------------------
 lt="$(mktemp -d)"
 rule='====================================================================='

@@ -146,6 +146,8 @@ FLUX_OFFLINE=true DST_NAME="Test" DST_PLAYSTYLE=relaxed start
 wait_for 'grep -q "the cluster is up" /tmp/entry.out' 30
 check "both shards start" "2" "$(pgrep -fc '^\./dontstarve_dedicated_server_nullrenderer_x64')"
 check "state running" "running" "$(state)"
+check "the game's logs are links out of the synced volume" "${FLUX_SERVER_DIR}/flux-logs/game/Master/server_log.txt ${FLUX_SERVER_DIR}/flux-logs/game/Caves/server_chat_log.txt" \
+  "$(readlink "${d}/Cluster_1/Master/server_log.txt") $(readlink "${d}/Cluster_1/Caves/server_chat_log.txt")"
 wait_for 'grep -q "installed mods" /tmp/entry.out' 10
 check "the world options were written for the hub" "Hound Attacks" "$(json 'd["forest"]["settings"][0]["label"]' <"${d}/flux/world-options.json")"
 st="$(flux-dst status)"

@@ -21,6 +21,8 @@ FLUX_DIR="${FLUX_DIR:-${FLUX_DATA_DIR}/flux}"
 FLUX_LOG_DIR="${FLUX_LOG_DIR:-${FLUX_SERVER_DIR}/flux-logs}"
 FLUX_LOG="${FLUX_LOG-${FLUX_LOG_DIR}/flux.log}"
 FLUX_LOG_MAX_BYTES="${FLUX_LOG_MAX_BYTES:-5242880}"
+# The game's own logs (server_log.txt, server_chat_log.txt, per shard): local too, see flux_log_off_sync.
+FLUX_GAME_LOG_DIR="${FLUX_GAME_LOG_DIR:-${FLUX_LOG_DIR}/game}"
 # What the hub reads: the state of the server (starting, updating, running, token problems).
 FLUX_STATE_FILE="${FLUX_STATE_FILE:-${FLUX_DIR}/state.json}"
 FLUX_BACKUP_DIR="${FLUX_BACKUP_DIR:-${FLUX_DIR}/backups}"
@@ -56,6 +58,20 @@ flux_rotate_log() {
     mv -f "$1" "$1.1" 2>/dev/null
   fi
   return 0
+}
+
+# One of the game's own log files, $1 in the cluster, becomes a link to $2, outside the volume: the
+# volume is synced to the standby, and Syncthing rewrote the whole file there every time the game
+# appended to it. A file already there is appended to $2 first; if that fails it stays. Called
+# before every launch, since a restore can bring a real file back.
+flux_log_off_sync() {
+  local link="$1" target="$2"
+  mkdir -p "$(dirname "${link}")" "$(dirname "${target}")" || return 1
+  if [ -f "${link}" ] && [ ! -L "${link}" ]; then
+    cat "${link}" >>"${target}" || return 1
+    rm -f "${link}" || return 1
+  fi
+  [ "$(readlink "${link}")" = "${target}" ] || ln -sfn "${target}" "${link}"
 }
 
 # The start-up banner, through the normal log path (docker logs, the panel's log). ASCII only.
