@@ -299,6 +299,7 @@ flux_console() {
 # temporary name, and only with room for it (and FLUX_MOVE_SPARE_KB to spare).
 flux_append_log() {
   local src="$1" dst="$2" part="$2.part" need avail
+  [ ! "${src}" -ef "${dst}" ] || return 1
   mkdir -p "$(dirname "${dst}")" || return 1
   [ -e "${dst}" ] || : >"${dst}" || return 1
   need=$((($(stat -c %s "${src}") + $(stat -c %s "${dst}") + 1023) / 1024))

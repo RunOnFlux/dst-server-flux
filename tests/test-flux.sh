@@ -116,7 +116,6 @@ check "and deleted from the data volume" "1" "$(status test -e "${lt}/old.log")"
 check "migrating with nothing to migrate is harmless" "0" "$(FLUX_LOG="${lt}/mig.log" status flux_log_migrate "${lt}/old.log")"
 rm -rf "${lt}"
 
-printf 'lib: %s passed, %s failed\n' "${pass}" "${fail}"
 
 # --- a log is appended whole, or not at all -------------------------------------------------------
 mt="$(mktemp -d)"
@@ -127,6 +126,14 @@ flux_append_log "${mt}/src" "${mt}/dst"
 check "with room it is appended once" "new old" "$(tr '\n' ' ' <"${mt}/dst" | sed 's/ $//')"
 check "and nothing else is left" "dst" "$(ls "${mt}")"
 rm -rf "${mt}"
+
+# --- never appended onto itself --------------------------------------------------------------------
+mt="$(mktemp -d)"
+echo keep >"${mt}/a.log"
+check "a log is never appended onto itself" "1 keep" "$(status flux_append_log "${mt}/a.log" "${mt}/a.log") $(cat "${mt}/a.log")"
+rm -rf "${mt}"
+
+printf 'lib: %s passed, %s failed\n' "${pass}" "${fail}"
 
 # --- fluxdst.py --------------------------------------------------------------------------------
 python3 -m unittest -q tests/test_fluxdst.py 2>&1 | tail -n 5
