@@ -87,7 +87,8 @@ flux_log_off_sync "${gl}/Master/server_chat_log.txt" "${gl}/local/chat.txt"
 check "a second run changes nothing" "old" "$(cat "${gl}/local/chat.txt")"
 rm "${gl}/Master/server_chat_log.txt" && echo restored >"${gl}/Master/server_chat_log.txt" && touch -d '1999-01-01' "${gl}/Master/server_chat_log.txt"
 flux_log_off_sync "${gl}/Master/server_chat_log.txt" "${gl}/local/chat.txt"
-check "an older restored log is appended, nothing is deleted" "old restored" "$(tr '\n' ' ' <"${gl}/local/chat.txt" | sed 's/ $//')"
+check "an older restored log does not land after the newer lines" "old" "$(cat "${gl}/local/chat.txt")"
+check "it is kept as its own file, nothing is deleted" "restored" "$(cat "${gl}/local/chat.txt".old-*)"
 flux_log_off_sync "${gl}/Caves/server_log.txt" "${gl}/local/Caves/server_log.txt"
 echo new >>"${gl}/Caves/server_log.txt"
 check "a shard with no folder yet gets the link, and writing goes through" "new" "$(cat "${gl}/local/Caves/server_log.txt")"
@@ -95,6 +96,21 @@ echo keep >"${gl}/Master/a" && : >"${gl}/file"
 flux_log_off_sync "${gl}/Master/a" "${gl}/file/a"
 check "a target that cannot be made leaves the log where it was" "keep" "$(cat "${gl}/Master/a")"
 rm -rf "${gl}"
+
+# --- the link comes first; what cannot move waits for a later start ------------------------------
+mt="$(mktemp -d)"
+mkdir -p "${mt}/v" && echo first >"${mt}/v/a.log"
+FLUX_MOVE_SPARE_KB=999999999999 flux_log_off_sync "${mt}/v/a.log" "${mt}/local/a.log"
+check "without room the link is made all the same" "${mt}/local/a.log first" "$(readlink "${mt}/v/a.log") $(cat "${mt}"/v/a.log.old-*)"
+echo game >>"${mt}/v/a.log"
+rm "${mt}/v/a.log" && echo second >"${mt}/v/a.log"
+FLUX_MOVE_SPARE_KB=999999999999 flux_log_off_sync "${mt}/v/a.log" "${mt}/local/a.log"
+check "leftovers of several starts all survive" "first second" "$(cat "${mt}"/v/a.log.old-* | sort | tr '\n' ' ' | sed 's/ $//')"
+flux_log_off_sync "${mt}/v/a.log" "${mt}/local/a.log"
+check "with room they move, each its own file" "first game second" "$(cat "${mt}"/local/a.log* | sort | tr '\n' ' ' | sed 's/ $//')"
+check "the newer lines keep the log's name" "game" "$(cat "${mt}/local/a.log")"
+check "and nothing is left on the synced volume" "a.log" "$(ls "${mt}/v")"
+rm -rf "${mt}"
 
 # --- flux.log: local, rotated, migrated; the start-up banner -------------------------------------
 lt="$(mktemp -d)"
@@ -120,20 +136,15 @@ check "migrating with nothing to migrate is harmless" "0" "$(FLUX_LOG="${lt}/mig
 rm -rf "${lt}"
 
 
-# --- a log is appended whole, or not at all -------------------------------------------------------
+# --- a log moves off the volume whole, or not at all ----------------------------------------------
 mt="$(mktemp -d)"
-echo old >"${mt}/src" && echo new >"${mt}/dst"
-FLUX_MOVE_SPARE_KB=999999999999 flux_append_log "${mt}/src" "${mt}/dst"
-check "without room nothing is appended" "old new" "$(cat "${mt}/src") $(cat "${mt}/dst")"
-flux_append_log "${mt}/src" "${mt}/dst"
-check "with room it is appended once" "new old" "$(tr '\n' ' ' <"${mt}/dst" | sed 's/ $//')"
-check "and nothing else is left" "dst" "$(ls "${mt}")"
-rm -rf "${mt}"
-
-# --- never appended onto itself --------------------------------------------------------------------
-mt="$(mktemp -d)"
+echo old >"${mt}/src.old-abc" && echo new >"${mt}/dst"
+FLUX_MOVE_SPARE_KB=999999999999 flux_move_log "${mt}/src.old-abc" "${mt}/dst"
+check "without room nothing moves, and no partial copy is left" "dst src.old-abc" "$(find "${mt}" -mindepth 1 -printf '%f\n' | sort | tr '\n' ' ' | sed 's/ $//')"
+flux_move_log "${mt}/src.old-abc" "${mt}/dst"
+check "with room it moves beside the newer one" "new old" "$(cat "${mt}/dst") $(cat "${mt}/dst.old-abc")"
 echo keep >"${mt}/a.log"
-check "a log is never appended onto itself" "1 keep" "$(status flux_append_log "${mt}/a.log" "${mt}/a.log") $(cat "${mt}/a.log")"
+check "a file is never moved onto itself" "1 keep" "$(status flux_move_log "${mt}/a.log" "${mt}/a.log") $(cat "${mt}/a.log")"
 rm -rf "${mt}"
 
 printf 'lib: %s passed, %s failed\n' "${pass}" "${fail}"

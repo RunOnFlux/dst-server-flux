@@ -62,15 +62,23 @@ flux_rotate_log() {
 
 # One of the game's own log files, $1 in the cluster, becomes a link to $2, outside the volume: the
 # volume is synced to the standby, and Syncthing rewrote the whole file there every time the game
-# appended to it. A file already there is appended to $2 first; if that fails it stays. Called
-# before every launch, since a restore can bring a real file back.
+# appended to it. A file already there (a restore can bring one back) is set aside on the same
+# volume, which needs no room, the link is made, and then it is moved (flux_move_log); what cannot
+# move waits for a later start. Called before every launch.
 flux_log_off_sync() {
-  local link="$1" target="$2"
+  local link="$1" target="$2" old rc=0
   mkdir -p "$(dirname "${link}")" "$(dirname "${target}")" || return 1
   if [ -f "${link}" ] && [ ! -L "${link}" ]; then
-    flux_append_log "${link}" "${target}" || return 1
+    [ ! "${link}" -ef "${target}" ] || return 1
+    mv -f "${link}" "$(mktemp -u "${link}.old-XXXXXX")" || return 1
   fi
-  [ "$(readlink "${link}")" = "${target}" ] || ln -sfn "${target}" "${link}"
+  [ "$(readlink "${link}")" = "${target}" ] || ln -sfn "${target}" "${link}" || return 1
+  # What was set aside moves over now, or on a later start when there is room.
+  for old in "${link}".old-*; do
+    [ -f "${old}" ] && [ ! -L "${old}" ] || continue
+    flux_move_log "${old}" "${target}" || rc=1
+  done
+  return "${rc}"
 }
 
 # The start-up banner, through the normal log path (docker logs, the panel's log). ASCII only.
@@ -295,17 +303,21 @@ flux_console() {
   timeout 2 bash -c 'printf "%s\n" "$1" >"$2"' _ "${cmd}" "${fifo}"
 }
 
-# Appends the log $1 to $2 and removes it, all or nothing: the joined file is built under a
-# temporary name, and only with room for it (and FLUX_MOVE_SPARE_KB to spare).
-flux_append_log() {
-  local src="$1" dst="$2" part="$2.part" need avail
+# Moves the set-aside log $1 to $2, or beside it (same .old-XXXXXX ending) when $2 exists: never
+# appended, so old lines do not land after new ones. Copied under a temporary name, and only with
+# room for it (and FLUX_MOVE_SPARE_KB to spare); the original goes only after a complete copy.
+flux_move_log() {
+  local src="$1" dst="$2" part need avail
   [ ! "${src}" -ef "${dst}" ] || return 1
+  # Copied and then not removable would be copied again on every start.
+  [ -w "$(dirname "${src}")" ] || return 1
+  [ ! -e "${dst}" ] || dst="${dst}.${src##*.}"
+  part="${dst}.part"
   mkdir -p "$(dirname "${dst}")" || return 1
-  [ -e "${dst}" ] || : >"${dst}" || return 1
-  need=$((($(stat -c %s "${src}") + $(stat -c %s "${dst}") + 1023) / 1024))
+  need=$((($(stat -c %s "${src}") + 1023) / 1024))
   avail="$(df -Pk "$(dirname "${dst}")" | awk 'NR == 2 {print $4}')"
   [ "${avail:-0}" -gt $((need + ${FLUX_MOVE_SPARE_KB:-65536})) ] || return 1
-  if cat "${dst}" "${src}" >"${part}" && mv -f "${part}" "${dst}"; then
+  if cp -p "${src}" "${part}" && mv -f "${part}" "${dst}"; then
     rm -f "${src}"
   else
     rm -f "${part}"
