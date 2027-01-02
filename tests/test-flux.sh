@@ -148,19 +148,28 @@ run_backup 'tar() { command tar "$@"; return 2; }' >/dev/null
 check "a failed tar leaves nothing" "0" "$(find "${bk}/b" -type f | wc -l)"
 rm -rf "${bk}"
 
-# update_watch with SKIP_UPDATE: the server files are never updated, so a newer build must not restart it.
+# update_watch with SKIP_UPDATE: the server files are never updated, so a newer build must not restart
+# it. A mod update still does.
 uw="$(mktemp -d)"
+# $1 = what stale-mods answers. The third sleep ends a watch that found nothing to restart for.
 # shellcheck disable=SC2030,SC2034,SC2329  # the stand-ins and variables are for the eval-ed function
-(
+watch() (
   eval "$(sed -n '/^update_watch() {/,/^}/p' scripts/flux-entrypoint.sh)"
   steamcmd() { printf '"branches"\n"public"\n"buildid" "2"\n'; }
   flux_installed_buildid() { echo 1; }
   players_online() { echo 0; }
-  sleep() { :; }
-  SKIP_UPDATE=1 FLUX_LOG="" FLUX_UPDATE_CHECK_SECONDS=1 FLUX_RESTART_MARKER="${uw}/marker" FLUX_STEAM_APP=343050 s="${uw}" PY=(true)
+  ticks=0
+  sleep() { ticks=$((ticks + 1)); [ "${ticks}" -lt 3 ] || exit 0; }
+  stale_mods() { printf '%s' "${stale}"; }
+  stale="$1"
+  rm -f "${uw}/marker"
+  SKIP_UPDATE=1 FLUX_LOG="" FLUX_UPDATE_CHECK_SECONDS=1 FLUX_RESTART_MARKER="${uw}/marker" FLUX_STEAM_APP=343050 s="${uw}" PY=(stale_mods)
   update_watch
 ) >/dev/null 2>&1
+watch ""
 check "with SKIP_UPDATE a newer build does not restart the server" "1" "$(status test -e "${uw}/marker")"
+watch "123"
+check "with SKIP_UPDATE a mod update still restarts it" "planned: a mod update (123)" "$(cat "${uw}/marker" 2>/dev/null)"
 rm -rf "${uw}"
 
 # --- flux.log: local, rotated, migrated; the start-up banner -------------------------------------
