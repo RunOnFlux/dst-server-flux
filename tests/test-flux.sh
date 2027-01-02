@@ -112,6 +112,34 @@ check "the newer lines keep the log's name" "game" "$(cat "${mt}/local/a.log")"
 check "and nothing is left on the synced volume" "a.log" "$(ls "${mt}/v")"
 rm -rf "${mt}"
 
+# --- backups: one dated ahead of this clock never rotates out, or holds back, the ones made here ----
+bk="$(mktemp -d)"
+for i in 1 2; do : >"${bk}/20990101-00000${i}-Cluster_1.tar.gz"; done
+for i in 1 2 3; do : >"${bk}/20200101-00000${i}-Cluster_1.tar.gz"; done
+touch -d '2001-01-01' "${bk}/20200101-000003-Cluster_1.tar.gz"
+flux_prune "${bk}" '*-Cluster_1.tar.gz' 2
+check "the newest two by name stay, and the ones dated ahead beside them" "20200101-000002 20200101-000003 20990101-000001 20990101-000002" \
+  "$(find "${bk}" -type f -printf '%f\n' | sed 's/-Cluster_1.*//' | sort | tr '\n' ' ' | sed 's/ $//')"
+rm -rf "${bk}"
+
+# backup_world, taken from the supervisor (which cannot be sourced), on a small cluster.
+bk="$(mktemp -d)"
+mkdir -p "${bk}/d/Cluster_1/Master/save" "${bk}/b" && echo world >"${bk}/d/Cluster_1/Master/save/s"
+touch -d '2099-01-01' "${bk}/b/20990101-000000-Cluster_1.tar.gz"
+# shellcheck disable=SC2030,SC2034  # the variables are read by the eval-ed function
+run_backup() { # $1 = shell text run first (a stand-in)
+  (
+    eval "$(sed -n '/^backup_world() {/,/^}/p' scripts/flux-entrypoint.sh)"
+    eval "$1"
+    d="${bk}/d" c="${bk}/d/Cluster_1" FLUX_CLUSTER=Cluster_1 FLUX_BACKUP_DIR="${bk}/b" FLUX_BACKUP_KEEP=5
+    backup_world test
+  )
+}
+made() { find "${bk}/b" -name '20[0-8]*-Cluster_1.tar.gz' | wc -l; }
+run_backup '' >/dev/null
+check "a backup dated ahead does not make a new one wait" "1" "$(made)"
+rm -rf "${bk}"
+
 # --- flux.log: local, rotated, migrated; the start-up banner -------------------------------------
 lt="$(mktemp -d)"
 rule='====================================================================='

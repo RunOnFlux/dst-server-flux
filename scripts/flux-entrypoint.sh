@@ -199,8 +199,7 @@ backup_world() {
   [ "${FLUX_BACKUP_KEEP}" -gt 0 ] 2>/dev/null || return 0
   [ -d "${c}/Master/save" ] || return 0
   mkdir -p "${FLUX_BACKUP_DIR}"
-  # shellcheck disable=SC2012  # our own names, no spaces
-  newest="$(ls -t "${FLUX_BACKUP_DIR}"/*-"${FLUX_CLUSTER}".tar.gz 2>/dev/null | head -1)"
+  newest="$(flux_dated_files "${FLUX_BACKUP_DIR}" "*-${FLUX_CLUSTER}.tar.gz" | head -1)"
   if [ -n "${newest}" ] && [ -z "$(find "${c}" -path '*/save/*' -newer "${newest}" -print -quit 2>/dev/null)" ]; then
     return 0
   fi

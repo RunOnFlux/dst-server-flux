@@ -231,11 +231,23 @@ flux_files_to_prune() {
   return 0
 }
 
-# $1 = directory, $2 = glob, $3 = number to keep.
+# $1 = directory, $2 = glob, for files named <UTC time>-..., as the backups are. Prints them newest
+# first BY NAME. One named more than 5 minutes ahead of this clock (made on a node whose clock ran
+# fast) is left out: it must not count as the newest, or take a kept place from one made here.
+flux_dated_files() {
+  local f name ahead
+  ahead="$(date -u -d "@$(($(date +%s) + 300))" +%Y%m%d-%H%M%S)"
+  # shellcheck disable=SC2086  # $2 is a glob on purpose; names are ours, no spaces
+  for f in "$1"/$2; do
+    name="${f##*/}"
+    [ -e "${f}" ] && [[ ! "${name:0:15}" > "${ahead}" ]] && printf '%s\n' "${f}"
+  done | LC_ALL=C sort -r
+}
+
+# $1 = directory, $2 = glob, $3 = number to keep (see flux_dated_files; one dated ahead stays).
 flux_prune() {
   local f files=()
-  # shellcheck disable=SC2012,SC2086  # $2 is a glob on purpose; names are ours, no spaces
-  mapfile -t files < <(ls -t "$1"/$2 2>/dev/null)
+  mapfile -t files < <(flux_dated_files "$1" "$2")
   while IFS= read -r f; do
     [ -n "${f}" ] && rm -f "${f}"
   done < <(flux_files_to_prune "$3" "${files[@]}")
