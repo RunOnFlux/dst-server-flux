@@ -138,6 +138,14 @@ run_backup() { # $1 = shell text run first (a stand-in)
 made() { find "${bk}/b" -name '20[0-8]*-Cluster_1.tar.gz' | wc -l; }
 run_backup '' >/dev/null
 check "a backup dated ahead does not make a new one wait" "1" "$(made)"
+
+# tar ends with 1 when a file changed while it was read (the game is running): the archive is kept.
+rm -f "${bk}/b"/*
+out="$(run_backup 'tar() { command tar "$@"; return 1; }')"
+check "an archive of files that changed while read is kept, with a warning" "1 1" "$(made) $(grep -c 'WARN backup (test)' <<<"${out}")"
+rm -f "${bk}/b"/*
+run_backup 'tar() { command tar "$@"; return 2; }' >/dev/null
+check "a failed tar leaves nothing" "0" "$(find "${bk}/b" -type f | wc -l)"
 rm -rf "${bk}"
 
 # --- flux.log: local, rotated, migrated; the start-up banner -------------------------------------
