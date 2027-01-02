@@ -139,12 +139,23 @@ d="${FLUX_DATA_DIR}"
 start() { /opt/flux/flux-entrypoint.sh >/tmp/entry.out 2>&1 & entry=$!; }
 state() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["state"])' "${d}/flux/state.json" 2>/dev/null; }
 gpid() { pgrep -f "^\./dontstarve_dedicated_server_nullrenderer_x64 .*-shard $1( |\$)"; }
+# The shards that are running. The stand-in is a shell script, so its own subshells carry its name
+# for a moment: a match whose parent also matches is not a second shard.
+shard_count() {
+  local p all n=0
+  all=" $(pgrep -f '^\./dontstarve_dedicated_server_nullrenderer_x64' | tr '\n' ' ') "
+  for p in ${all}; do
+    [[ "${all}" == *" $(ps -o ppid= -p "${p}" 2>/dev/null | tr -d ' ') "* ]] || n=$((n + 1))
+  done
+  printf '%s' "${n}"
+}
 
 # 1. A cluster comes up, answers the hub, and saves on stop.
 rm -rf /tmp/t
 FLUX_OFFLINE=true DST_NAME="Test" DST_PLAYSTYLE=relaxed start
-wait_for 'grep -q "the cluster is up" /tmp/entry.out' 30
-check "both shards start" "2" "$(pgrep -fc '^\./dontstarve_dedicated_server_nullrenderer_x64')"
+# The state is written just after that line.
+wait_for 'grep -q "the cluster is up" /tmp/entry.out && [ "$(state)" = "running" ]' 30
+check "both shards start" "2" "$(shard_count)"
 check "state running" "running" "$(state)"
 check "the game's logs are links out of the synced volume" "${FLUX_SERVER_DIR}/flux-logs/game/Master/server_log.txt ${FLUX_SERVER_DIR}/flux-logs/game/Caves/server_chat_log.txt" \
   "$(readlink "${d}/Cluster_1/Master/server_log.txt") $(readlink "${d}/Cluster_1/Caves/server_chat_log.txt")"
@@ -165,7 +176,7 @@ kill -KILL "$(gpid Caves)"
 wait_for 'grep -q "generation 2" /tmp/entry.out' 20
 wait_for '[ "$(pgrep -fc "^\./dontstarve_dedicated_server_nullrenderer_x64")" = "2" ]' 20
 check "a dead shard restarts the cluster" "0" "$(status grep -q 'Caves ended on its own' /tmp/entry.out)"
-check "both shards are back" "2" "$(pgrep -fc '^\./dontstarve_dedicated_server_nullrenderer_x64')"
+check "both shards are back" "2" "$(shard_count)"
 
 # 3. Stop: both shards save, the newline after "Shutting down" lets them end, inside Docker's 10 s.
 wait_for 'grep -c "the cluster is up" /tmp/entry.out | grep -q 2' 20
@@ -227,7 +238,7 @@ check "players are warned" "0" "$(status grep -q 'players warned: restart in' /t
 check "the restart is planned" "0" "$(status grep -q "planned: scheduled restart at ${at}" /tmp/entry.out)"
 check "a scheduled restart is not a crash" "1" "$(status grep -q 'restarts within' /tmp/entry.out)"
 wait_for 'grep -c "the cluster is up" /tmp/entry.out | grep -q 2' 30
-check "both shards are back" "2" "$(pgrep -fc '^\./dontstarve_dedicated_server_nullrenderer_x64')"
+check "both shards are back" "2" "$(shard_count)"
 kill -TERM "${entry}"; wait "${entry}"
 
 # 5. Steam refuses the installed build's manifests (0x6): the record is set aside, the install runs as a new
