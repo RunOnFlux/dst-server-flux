@@ -131,7 +131,7 @@ run_backup() { # $1 = shell text run first (a stand-in)
   (
     eval "$(sed -n '/^backup_world() {/,/^}/p' scripts/flux-entrypoint.sh)"
     eval "$1"
-    d="${bk}/d" c="${bk}/d/Cluster_1" FLUX_CLUSTER=Cluster_1 FLUX_BACKUP_DIR="${bk}/b" FLUX_BACKUP_KEEP=5
+    d="${bk}/d" c="${bk}/d/Cluster_1" FLUX_CLUSTER=Cluster_1 FLUX_BACKUP_DIR="${bk}/b" FLUX_BACKUP_KEEP=5 FLUX_LOG=""
     backup_world test
   )
 }
