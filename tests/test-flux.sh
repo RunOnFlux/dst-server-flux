@@ -160,8 +160,8 @@ watch() (
   players_online() { echo 0; }
   ticks=0
   sleep() { ticks=$((ticks + 1)); [ "${ticks}" -lt 3 ] || exit 0; }
-  stale_mods() { printf '%s' "${stale}"; }
-  stale="$1"
+  stale_mods() { printf '%s' "${fake_stale}"; }
+  fake_stale="$1"
   rm -f "${uw}/marker"
   SKIP_UPDATE=1 FLUX_LOG="" FLUX_UPDATE_CHECK_SECONDS=1 FLUX_RESTART_MARKER="${uw}/marker" FLUX_STEAM_APP=343050 s="${uw}" PY=(stale_mods)
   update_watch

@@ -352,15 +352,15 @@ update_watch() {
   local latest installed stale why n left
   local every="${FLUX_UPDATE_CHECK_SECONDS:-$((FLUX_UPDATE_CHECK_MINUTES * 60))}"
   [ "${every}" -gt 0 ] 2>/dev/null || exit 0
-  # The files are never updated then: a restart for a newer build would repeat at every check.
-  flux_truthy "${SKIP_UPDATE:-}" && exit 0
   while true; do
     sleep "${every}"
     why=""
     latest="$(steamcmd +@sSteamCmdForcePlatformType linux +login anonymous +app_info_update 1 \
       +app_info_print "${FLUX_STEAM_APP}" +quit 2>/dev/null | flux_public_buildid)"
     installed="$(flux_installed_buildid "${s}/steamapps/appmanifest_${FLUX_STEAM_APP}.acf")"
-    if [ -n "${latest}" ] && [ -n "${installed}" ] && [ "${latest}" != "${installed}" ]; then
+    # With SKIP_UPDATE the files are never updated: a restart for a newer build would repeat at
+    # every check. Mods are still updated by a restart.
+    if ! flux_truthy "${SKIP_UPDATE:-}" && [ -n "${latest}" ] && [ -n "${installed}" ] && [ "${latest}" != "${installed}" ]; then
       why="a game update (build ${installed} -> ${latest})"
     else
       stale="$("${PY[@]}" stale-mods 2>/dev/null)"
