@@ -247,6 +247,7 @@ flux_dated_files() {
 # $1 = directory, $2 = glob, $3 = number to keep. Ranked by the newer of the time in the name and
 # the file time (an old archive copied in today is not the first to go), leaving out whichever is
 # more than 5 minutes ahead of this clock; with both ahead the file stays and takes no keep slot.
+# A name without a time (somebody's own copy) goes by the name alone, as in flux_dated_files.
 flux_prune() {
   local f name stamp mtime ahead files=()
   ahead="$(date -u -d "@$(($(date +%s) + 300))" +%Y%m%d-%H%M%S)"
@@ -255,7 +256,8 @@ flux_prune() {
     [ -e "${f}" ] || continue
     name="${f##*/}"
     stamp="${name:0:15}"
-    mtime="$(date -u -r "${f}" +%Y%m%d-%H%M%S)"
+    mtime=""
+    [[ "${name}" =~ ^[0-9]{8}-[0-9]{6} ]] && mtime="$(date -u -r "${f}" +%Y%m%d-%H%M%S)"
     [[ "${stamp}" > "${ahead}" ]] && stamp=""
     [[ "${mtime}" > "${ahead}" || ! "${mtime}" > "${stamp}" ]] || stamp="${mtime}"
     [ -z "${stamp}" ] || printf '%s %s\n' "${stamp}" "${f}"
