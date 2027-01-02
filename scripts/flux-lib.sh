@@ -255,6 +255,8 @@ flux_prune() {
   mapfile -t files < <(for f in "$1"/$2; do
     [ -e "${f}" ] || continue
     name="${f##*/}"
+    # A name without our stamp was made by hand: never counted, never deleted.
+    [[ "${name}" =~ ^[0-9]{8}-[0-9]{6} ]] || continue
     stamp="${name:0:15}"
     mtime=""
     [[ "${name}" =~ ^[0-9]{8}-[0-9]{6} ]] && mtime="$(date -u -r "${f}" +%Y%m%d-%H%M%S)"

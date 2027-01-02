@@ -128,6 +128,9 @@ check "an old archive copied in today is not the first to go" "20200101 20200103
 : >"${bk}/mine-Cluster_1.tar.gz" && touch -d '2019-01-01' "${bk}/mine-Cluster_1.tar.gz"
 flux_prune "${bk}" '*-Cluster_1.tar.gz' 1
 check "one somebody named by hand is still never pruned" "0" "$(status test -f "${bk}/mine-Cluster_1.tar.gz")"
+: >"${bk}/2026-12-31-before-caves-Cluster_1.tar.gz" && touch -d '2019-01-01' "${bk}/2026-12-31-before-caves-Cluster_1.tar.gz"
+flux_prune "${bk}" '*Cluster_1.tar.gz' 1
+check "nor one whose hand-given name starts with a digit" "0" "$(status test -f "${bk}/2026-12-31-before-caves-Cluster_1.tar.gz")"
 rm -rf "${bk}"
 
 # backup_world, taken from the supervisor (which cannot be sourced), on a small cluster.
