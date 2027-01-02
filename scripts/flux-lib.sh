@@ -244,10 +244,22 @@ flux_dated_files() {
   done | LC_ALL=C sort -r
 }
 
-# $1 = directory, $2 = glob, $3 = number to keep (see flux_dated_files; one dated ahead stays).
+# $1 = directory, $2 = glob, $3 = number to keep. Ranked by the newer of the time in the name and
+# the file time (an old archive copied in today is not the first to go), leaving out whichever is
+# more than 5 minutes ahead of this clock; with both ahead the file stays and takes no keep slot.
 flux_prune() {
-  local f files=()
-  mapfile -t files < <(flux_dated_files "$1" "$2")
+  local f name stamp mtime ahead files=()
+  ahead="$(date -u -d "@$(($(date +%s) + 300))" +%Y%m%d-%H%M%S)"
+  # shellcheck disable=SC2086  # $2 is a glob on purpose; names are ours, no spaces
+  mapfile -t files < <(for f in "$1"/$2; do
+    [ -e "${f}" ] || continue
+    name="${f##*/}"
+    stamp="${name:0:15}"
+    mtime="$(date -u -r "${f}" +%Y%m%d-%H%M%S)"
+    [[ "${stamp}" > "${ahead}" ]] && stamp=""
+    [[ "${mtime}" > "${ahead}" || ! "${mtime}" > "${stamp}" ]] || stamp="${mtime}"
+    [ -z "${stamp}" ] || printf '%s %s\n' "${stamp}" "${f}"
+  done | LC_ALL=C sort -r | cut -d' ' -f2-)
   while IFS= read -r f; do
     [ -n "${f}" ] && rm -f "${f}"
   done < <(flux_files_to_prune "$3" "${files[@]}")

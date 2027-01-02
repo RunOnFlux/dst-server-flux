@@ -114,12 +114,17 @@ rm -rf "${mt}"
 
 # --- backups: one dated ahead of this clock never rotates out, or holds back, the ones made here ----
 bk="$(mktemp -d)"
-for i in 1 2; do : >"${bk}/20990101-00000${i}-Cluster_1.tar.gz"; done
-for i in 1 2 3; do : >"${bk}/20200101-00000${i}-Cluster_1.tar.gz"; done
-touch -d '2001-01-01' "${bk}/20200101-000003-Cluster_1.tar.gz"
+for i in 1 2; do : >"${bk}/20990101-00000${i}-Cluster_1.tar.gz" && touch -d '2099-01-01' "${bk}/20990101-00000${i}-Cluster_1.tar.gz"; done
+for i in 1 2 3; do : >"${bk}/20200101-00000${i}-Cluster_1.tar.gz" && touch -d '2001-01-01' "${bk}/20200101-00000${i}-Cluster_1.tar.gz"; done
 flux_prune "${bk}" '*-Cluster_1.tar.gz' 2
 check "the newest two by name stay, and the ones dated ahead beside them" "20200101-000002 20200101-000003 20990101-000001 20990101-000002" \
   "$(find "${bk}" -type f -printf '%f\n' | sed 's/-Cluster_1.*//' | sort | tr '\n' ' ' | sed 's/ $//')"
+rm -f "${bk:?}"/*
+for i in 1 2 3; do : >"${bk}/2020010${i}-000000-Cluster_1.tar.gz" && touch -d "2020-01-0${i}" "${bk}/2020010${i}-000000-Cluster_1.tar.gz"; done
+touch "${bk}/20200101-000000-Cluster_1.tar.gz"
+flux_prune "${bk}" '*-Cluster_1.tar.gz' 2
+check "an old archive copied in today is not the first to go" "20200101 20200103" \
+  "$(find "${bk}" -type f -printf '%f\n' | sed 's/-000000-Cluster_1.*//' | sort | tr '\n' ' ' | sed 's/ $//')"
 rm -rf "${bk}"
 
 # backup_world, taken from the supervisor (which cannot be sourced), on a small cluster.
