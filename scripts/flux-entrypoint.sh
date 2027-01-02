@@ -195,7 +195,7 @@ update_server() {
 # old logs. Skipped when nothing was saved since the last backup, so an idle server does not
 # rotate good backups out with identical ones.
 backup_world() {
-  local why="$1" out name newest rc
+  local why="$1" out name newest rc err
   [ "${FLUX_BACKUP_KEEP}" -gt 0 ] 2>/dev/null || return 0
   [ -d "${c}/Master/save" ] || return 0
   mkdir -p "${FLUX_BACKUP_DIR}"
@@ -205,10 +205,11 @@ backup_world() {
   fi
   name="$(date -u +%Y%m%d-%H%M%S)-${FLUX_CLUSTER}.tar.gz"
   out="${FLUX_BACKUP_DIR}/${name}"
-  tar -C "${d}" --exclude="${FLUX_CLUSTER}/*/backup" -czf "${out}.part" "${FLUX_CLUSTER}" 2>/dev/null
+  err="$(LC_ALL=C tar -C "${d}" --exclude="${FLUX_CLUSTER}/*/backup" -czf "${out}.part" "${FLUX_CLUSTER}" 2>&1)"
   rc=$?
-  # 1: a file changed while it was read (the game is running). The archive is complete otherwise.
-  if [ "${rc}" -le 1 ] && mv "${out}.part" "${out}"; then
+  # 1: a file changed while it was read (the game is running). The archive is complete otherwise,
+  # unless the file shrank: tar then fills the rest of it with zeros.
+  if [ "${rc}" -le 1 ] && [[ "${err}" != *"File shrank by"* ]] && mv "${out}.part" "${out}"; then
     flux_log "backup (${why}): flux/backups/${name}, $(du -h "${out}" | cut -f1)"
     [ "${rc}" = "0" ] || flux_log "WARN backup (${why}): a file changed while it was read"
   else

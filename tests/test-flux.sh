@@ -148,6 +148,10 @@ check "a backup dated ahead does not make a new one wait" "1" "$(made)"
 rm -f "${bk}/b"/*
 out="$(run_backup 'tar() { command tar "$@"; return 1; }')"
 check "an archive of files that changed while read is kept, with a warning" "1 1" "$(made) $(grep -c 'WARN backup (test)' <<<"${out}")"
+# A file that got shorter while it was read is padded with zeros in the archive: that one is not kept.
+rm -f "${bk}/b"/*
+out="$(run_backup 'tar() { command tar "$@"; echo "tar: s: File shrank by 5 bytes; padding with zeros" >&2; return 1; }')"
+check "an archive with a file that shrank is not kept" "0 1 0" "$(made) $(grep -c 'WARN backup (test) failed' <<<"${out}") $(find "${bk}/b" -name '*.part' | wc -l)"
 rm -f "${bk}/b"/*
 run_backup 'tar() { command tar "$@"; return 2; }' >/dev/null
 check "a failed tar leaves nothing" "0" "$(find "${bk}/b" -type f | wc -l)"
