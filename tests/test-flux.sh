@@ -207,6 +207,16 @@ echo keep >"${mt}/a.log"
 check "a file is never moved onto itself" "1 keep" "$(status flux_move_log "${mt}/a.log" "${mt}/a.log") $(cat "${mt}/a.log")"
 rm -rf "${mt}"
 
+# Only what the move itself set aside is moved: not a name somebody made by hand.
+mine="$(mktemp -d)"
+mkdir -p "${mine}/v" && echo mine >"${mine}/v/server_log.txt.old-mine.bak"
+flux_log_off_sync "${mine}/v/server_log.txt" "${mine}/local/server_log.txt"
+check "a file somebody made by hand is not one we set aside" "mine" "$(cat "${mine}/v/server_log.txt.old-mine.bak" 2>/dev/null)"
+echo waits >"${mine}/v/b.log"
+FLUX_MOVE_SPARE_KB=999999999999 flux_log_off_sync "${mine}/v/b.log" "${mine}/local/b.log"
+check "the file we set aside carries our own mark" "1" "$(find "${mine}/v" -name 'b.log.old-flux-??????' | wc -l)"
+rm -rf "${mine}"
+
 printf 'lib: %s passed, %s failed\n' "${pass}" "${fail}"
 
 # --- fluxdst.py --------------------------------------------------------------------------------

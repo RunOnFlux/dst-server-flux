@@ -70,11 +70,11 @@ flux_log_off_sync() {
   mkdir -p "$(dirname "${link}")" "$(dirname "${target}")" || return 1
   if [ -f "${link}" ] && [ ! -L "${link}" ]; then
     [ ! "${link}" -ef "${target}" ] || return 1
-    mv -f "${link}" "$(mktemp -u "${link}.old-XXXXXX")" || return 1
+    mv -f "${link}" "$(mktemp -u "${link}.old-flux-XXXXXX")" || return 1
   fi
   [ "$(readlink "${link}")" = "${target}" ] || ln -sfn "${target}" "${link}" || return 1
   # What was set aside moves over now, or on a later start when there is room.
-  for old in "${link}".old-*; do
+  for old in "${link}".old-flux-??????; do
     [ -f "${old}" ] && [ ! -L "${old}" ] || continue
     flux_move_log "${old}" "${target}" || rc=1
   done
@@ -315,7 +315,7 @@ flux_console() {
   timeout 2 bash -c 'printf "%s\n" "$1" >"$2"' _ "${cmd}" "${fifo}"
 }
 
-# Moves the set-aside log $1 to $2, or beside it (same .old-XXXXXX ending) when $2 exists: never
+# Moves the set-aside log $1 to $2, or beside it (same .old-flux-XXXXXX ending) when $2 exists: never
 # appended, so old lines do not land after new ones. Copied under a temporary name, and only with
 # room for it (and FLUX_MOVE_SPARE_KB to spare); the original goes only after a complete copy.
 flux_move_log() {
