@@ -352,6 +352,8 @@ update_watch() {
   local latest installed stale why n left
   local every="${FLUX_UPDATE_CHECK_SECONDS:-$((FLUX_UPDATE_CHECK_MINUTES * 60))}"
   [ "${every}" -gt 0 ] 2>/dev/null || exit 0
+  # The files are never updated then: a restart for a newer build would repeat at every check.
+  flux_truthy "${SKIP_UPDATE:-}" && exit 0
   while true; do
     sleep "${every}"
     why=""
